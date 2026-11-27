@@ -12,7 +12,59 @@ export interface AuthSession {
   email: string;
   name: string;
   picture?: string;
+  jti?: string;
   expiresAt: number;
+}
+
+export const SESSION_COOKIE_NAME = 'auramaster_session';
+const revokedTokens = new Map<string, number>();
+
+function pruneRevokedTokens() {
+  const now = Date.now();
+  for (const [jti, expiresAt] of revokedTokens.entries()) {
+    if (expiresAt <= now) revokedTokens.delete(jti);
+  }
+}
+
+export function parseCookies(cookieHeader: string | undefined): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (!cookieHeader) return result;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    try {
+      result[key] = decodeURIComponent(val);
+    } catch {
+      result[key] = val;
+    }
+  }
+  return result;
+}
+
+export function buildSessionCookie(token: string, isHttps: boolean, maxAgeSeconds = 7 * 24 * 60 * 60): string {
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${maxAgeSeconds}`
+  ];
+  if (isHttps) parts.push('Secure');
+  return parts.join('; ');
+}
+
+export function buildClearedSessionCookie(isHttps: boolean): string {
+  const parts = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    'Max-Age=0'
+  ];
+  if (isHttps) parts.push('Secure');
+  return parts.join('; ');
 }
 
 export function createGoogleOAuthState(redirectUri: string): string {
@@ -45,6 +97,7 @@ export function createSessionToken(user: UserProfile, expiresInHours = 24 * 7): 
     email: user.email,
     name: user.name,
     picture: user.picture,
+    jti: crypto.randomUUID(),
     expiresAt
   };
 
@@ -55,6 +108,14 @@ export function createSessionToken(user: UserProfile, expiresInHours = 24 * 7): 
     .digest('base64url');
 
   return `${payloadBase64}.${signature}`;
+}
+
+export function revokeSessionToken(token: string): void {
+  const session = verifySessionToken(token);
+  if (session?.jti) {
+    pruneRevokedTokens();
+    revokedTokens.set(session.jti, session.expiresAt);
+  }
 }
 
 /**
@@ -78,6 +139,9 @@ export function verifySessionToken(token: string): AuthSession | null {
 
     const payload: AuthSession = JSON.parse(Buffer.from(payloadBase64, 'base64url').toString('utf8'));
     if (Date.now() > payload.expiresAt) {
+      return null;
+    }
+    if (payload.jti && revokedTokens.has(payload.jti)) {
       return null;
     }
 
@@ -164,7 +228,7 @@ export async function exchangeGoogleAuthCode(code: string, redirectUri: string, 
  */
 export function createDevUser(email = 'studio.engineer@auramaster.ai', name = 'Audio Engineer', meta?: { ip?: string; userAgent?: string }): UserProfile {
   const user: UserProfile = {
-    id: `google_dev_${crypto.createHash('md5').update(email).digest('hex').slice(0, 12)}`,
+    id: `google_dev_${crypto.createHash('sha256').update(email).digest('hex').slice(0, 12)}`,
     email,
     name,
     picture: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&auto=format&fit=crop&q=80',

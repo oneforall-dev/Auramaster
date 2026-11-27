@@ -22,15 +22,12 @@ export interface SecureVaultStatus {
  * Gets the user's secure AI config status from the VPS AES-256-GCM Vault.
  */
 export async function getSecureVaultConfig(): Promise<SecureVaultStatus | null> {
-  const token = authService.getToken();
-  if (!token) return null;
+  if (!authService.isAuthenticated()) return null;
 
   try {
     const res = await fetch('/api/ai/config', {
       method: 'GET',
-      headers: {
-        'Authorization': `Bearer ${token}`
-      }
+      credentials: 'include'
     });
 
     if (!res.ok) return null;
@@ -50,16 +47,15 @@ export async function saveSecureVaultConfig(config: {
   apiKey: string;
   baseUrl?: string;
 }): Promise<{ success: boolean; message: string; config?: SecureVaultStatus }> {
-  const token = authService.getToken();
-  if (!token) {
+  if (!authService.isAuthenticated()) {
     throw new Error('Debes iniciar sesión con Google para resguardar tu clave en el VPS.');
   }
 
   const res = await fetch('/api/ai/config', {
     method: 'POST',
+    credentials: 'include',
     headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${token}`
+      'Content-Type': 'application/json'
     },
     body: JSON.stringify(config)
   });
@@ -76,14 +72,11 @@ export async function saveSecureVaultConfig(config: {
  * Permanently deletes the user's encrypted API Key from the VPS Vault.
  */
 export async function deleteSecureVaultConfig(): Promise<boolean> {
-  const token = authService.getToken();
-  if (!token) return false;
+  if (!authService.isAuthenticated()) return false;
 
   const res = await fetch('/api/ai/config', {
     method: 'DELETE',
-    headers: {
-      'Authorization': `Bearer ${token}`
-    }
+    credentials: 'include'
   });
 
   return res.ok;
@@ -93,17 +86,14 @@ export async function deleteSecureVaultConfig(): Promise<boolean> {
  * Tests connection to the AI provider securely via the VPS backend.
  */
 export async function testSecureVaultConnection(): Promise<{ success: boolean; message: string }> {
-  const token = authService.getToken();
-  if (!token) {
+  if (!authService.isAuthenticated()) {
     return { success: false, message: 'Inicia sesión con Google primero' };
   }
 
   try {
     const res = await fetch('/api/ai/test', {
       method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${token}`
-      }
+      credentials: 'include'
     });
 
     const data = await res.json();
@@ -126,15 +116,13 @@ export async function getMasteringSuggestionWithUserAI(
   config?: AIProviderConfig | null,
   currentParams?: MasteringChainParams
 ): Promise<Partial<MasteringChainParams>> {
-  const token = authService.getToken();
-
   // If user is authenticated on VPS, use the 100% secure AES-256 backend proxy
-  if (token) {
+  if (authService.isAuthenticated()) {
     const res = await fetch('/api/ai/mastering-suggestion', {
       method: 'POST',
+      credentials: 'include',
       headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
+        'Content-Type': 'application/json'
       },
       body: JSON.stringify({
         prompt: description,

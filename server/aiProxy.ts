@@ -1,4 +1,5 @@
 import { decryptApiKey } from './crypto';
+import { validateExternalAiBaseUrl } from './security';
 import { storage } from './storage';
 
 export async function executeAiMasteringSuggestion(
@@ -84,7 +85,8 @@ Adjust parameters to achieve this sound. Return JSON with this structure:
       const defaultUrl = provider === 'groq' 
         ? 'https://api.groq.com/openai/v1/chat/completions'
         : 'https://api.openai.com/v1/chat/completions';
-      const targetUrl = (baseUrl && baseUrl.trim()) ? `${baseUrl.trim().replace(/\/$/, '')}/chat/completions` : defaultUrl;
+      const safeBaseUrl = (baseUrl && baseUrl.trim()) ? await validateExternalAiBaseUrl(baseUrl) : '';
+      const targetUrl = safeBaseUrl ? `${safeBaseUrl}/chat/completions` : defaultUrl;
 
       const response = await fetch(targetUrl, {
         method: 'POST',

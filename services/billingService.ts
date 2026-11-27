@@ -21,11 +21,11 @@ export interface BillingStatus {
 }
 
 const authorizedFetch = async (url: string, init: RequestInit = {}) => {
-  const token = authService.getToken();
-  if (!token) throw new Error('Debes iniciar sesión con Google.');
+  if (!authService.isAuthenticated()) throw new Error('Debes iniciar sesión con Google.');
   return fetch(url, {
     ...init,
-    headers: { ...(init.headers || {}), Authorization: `Bearer ${token}` }
+    credentials: 'include',
+    headers: { ...(init.headers || {}) }
   });
 };
 

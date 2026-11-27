@@ -97,11 +97,14 @@ const EffectRack: React.FC<EffectRackProps> = ({ params, onChange, tracks, onTra
 
   const PowerToggle = ({ enabled, onToggle }: { enabled: boolean, onToggle: () => void }) => (
       <button
+        type="button"
         onClick={(e) => { e.stopPropagation(); onToggle(); }}
-        className={`w-6 h-6 flex items-center justify-center rounded-full transition-all ${enabled ? (isClear ? "bg-emerald-500 text-white shadow-md" : "bg-lime-500 text-white shadow-[0_0_8px_rgba(6,182,212,0.6)]") : (isClear ? "bg-slate-200 text-slate-400" : "bg-white/10 text-slate-500")}`}
+        aria-pressed={enabled}
+        aria-label={enabled ? 'Desactivar módulo' : 'Activar módulo'}
+        className={`w-9 h-9 flex items-center justify-center rounded-full transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-lime-300 ${enabled ? 'bg-lime-500 text-slate-950 shadow-[0_0_10px_rgba(200,255,46,0.45)]' : 'bg-white/10 text-slate-400 hover:bg-white/15 hover:text-slate-200'}`}
         title={enabled ? "Bypass" : "Enable"}
       >
-          <Power size={12} strokeWidth={3} />
+          <Power size={14} strokeWidth={2.75} />
       </button>
   );
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, Crown, X, Zap, KeyRound, Loader2, RefreshCw, CircleAlert, ExternalLink, LockKeyhole } from 'lucide-react';
 import { authService, UserProfile } from '../services/authService';
 import { billingService, BillingStatus, PurchasablePlan, isProUser } from '../services/billingService';
@@ -17,6 +17,26 @@ export const BillingModal: React.FC<BillingModalProps> = ({ isOpen, onClose, use
   const [loadingPlan, setLoadingPlan] = useState<PurchasablePlan | null>(null);
   const [error, setError] = useState('');
   const [checkoutMessage, setCheckoutMessage] = useState('');
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const focusTimer = window.setTimeout(() => closeButtonRef.current?.focus(), 0);
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = previousOverflow;
+      previousFocusRef.current?.focus();
+    };
+  }, [isOpen, onClose]);
 
   const refresh = async () => {
     try {
@@ -87,16 +107,16 @@ export const BillingModal: React.FC<BillingModalProps> = ({ isOpen, onClose, use
   const discount = (value: number | undefined) => value ? ` · ${value}% de descuento` : '';
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 backdrop-blur-md p-4">
-      <div className="w-full max-w-5xl max-h-[92vh] overflow-y-auto rounded-3xl border border-slate-700 bg-slate-950 text-white shadow-2xl">
+    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 backdrop-blur-md p-4" onMouseDown={e => e.target === e.currentTarget && onClose()}>
+      <div className="w-full max-w-5xl max-h-[92vh] overflow-y-auto rounded-3xl border border-slate-700 bg-slate-950 text-white shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="billing-modal-title">
         <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-800 bg-slate-950/95 px-6 py-5 backdrop-blur-xl">
           <div>
-            <h2 className="text-xl font-black">{renewalState ? 'Renueva AuraMaster Pro' : 'Planes de AuraMaster'}</h2>
+            <h2 id="billing-modal-title" className="text-xl font-black">{renewalState ? 'Renueva AuraMaster Pro' : 'Planes de AuraMaster'}</h2>
             <p className="mt-1 text-xs text-slate-400">Mastering profesional con cobro seguro mediante Bold.</p>
           </div>
           <div className="flex items-center gap-2">
-            <button onClick={refresh} className="rounded-xl p-2 text-slate-400 hover:bg-slate-800 hover:text-white" title="Actualizar plan"><RefreshCw size={17} /></button>
-            <button onClick={onClose} className="rounded-xl p-2 text-slate-400 hover:bg-slate-800 hover:text-white"><X size={20} /></button>
+            <button onClick={refresh} className="rounded-xl p-2 text-slate-400 hover:bg-slate-800 hover:text-white" title="Actualizar plan" aria-label="Actualizar plan"><RefreshCw size={17} /></button>
+            <button ref={closeButtonRef} onClick={onClose} className="rounded-xl p-2 text-slate-400 hover:bg-slate-800 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-lime-300" aria-label="Cerrar planes"><X size={20} /></button>
           </div>
         </div>
 

@@ -21,15 +21,15 @@ function notifyListeners(user: UserProfile | null) {
   listeners.forEach(l => l(user));
 }
 
-function storeSession(sessionToken: string, user: UserProfile) {
-  localStorage.setItem(TOKEN_KEY, sessionToken);
+function storeSession(_sessionToken: string | null, user: UserProfile) {
+  localStorage.removeItem(TOKEN_KEY);
   localStorage.setItem(USER_KEY, JSON.stringify(user));
   notifyListeners(user);
 }
 
 export const authService = {
   getToken(): string | null {
-    return localStorage.getItem(TOKEN_KEY);
+    return null;
   },
 
   getUser(): UserProfile | null {
@@ -42,12 +42,13 @@ export const authService = {
   },
 
   isAuthenticated(): boolean {
-    return !!this.getToken() && !!this.getUser();
+    return !!this.getUser();
   },
 
   async loginWithGoogleToken(idToken: string): Promise<UserProfile> {
     const res = await fetch('/api/auth/google', {
       method: 'POST',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ idToken })
     });
@@ -58,13 +59,14 @@ export const authService = {
     }
 
     const data = await res.json();
-    storeSession(data.sessionToken, data.user);
+    storeSession(null, data.user);
     return data.user;
   },
 
   async loginWithDevAccount(email = 'studio.engineer@auramaster.ai', name = 'Google Audio Pro'): Promise<UserProfile> {
     const res = await fetch('/api/auth/google', {
       method: 'POST',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ isDevLogin: true, email, name })
     });
@@ -75,11 +77,11 @@ export const authService = {
     }
 
     const data = await res.json();
-    storeSession(data.sessionToken, data.user);
+    storeSession(null, data.user);
     return data.user;
   },
 
-  completeOAuthSession(sessionToken: string, user: UserProfile): UserProfile {
+  completeOAuthSession(sessionToken: string | null, user: UserProfile): UserProfile {
     storeSession(sessionToken, user);
     return user;
   },
@@ -91,29 +93,31 @@ export const authService = {
   },
 
   async refreshProfile(): Promise<UserProfile | null> {
-    const token = this.getToken();
-    if (!token) return null;
-    const res = await fetch('/api/auth/me', { headers: { Authorization: `Bearer ${token}` } });
+    if (!this.getUser()) return null;
+    const res = await fetch('/api/auth/me', { credentials: 'include' });
+    if (res.status === 401) {
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(USER_KEY);
+      notifyListeners(null);
+      return null;
+    }
     if (!res.ok) return null;
     const data = await res.json();
     return data.user ? this.updateStoredUser(data.user) : null;
   },
 
   async getGoogleAuthorizationUrl(): Promise<string> {
-    const res = await fetch('/api/auth/google/start', { cache: 'no-store' });
+    const res = await fetch('/api/auth/google/start', { cache: 'no-store', credentials: 'include' });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.authorizationUrl) throw new Error(data.error || 'No se pudo iniciar Google OAuth');
     return data.authorizationUrl;
   },
 
   async logout(): Promise<void> {
-    const token = this.getToken();
-    if (token) {
-      fetch('/api/auth/logout', {
-        method: 'POST',
-        headers: { 'Authorization': `Bearer ${token}` }
-      }).catch(() => {});
-    }
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'include'
+    }).catch(() => {});
 
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);

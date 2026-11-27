@@ -13,6 +13,8 @@ import { AuthGate } from './components/AuthGate';
 import { InfoBar } from './components/InfoBar';
 import { SubscriptionBanner } from './components/SubscriptionBanner';
 import { FilesBox } from './components/FilesBox';
+import { ToastContainer, showToast } from './components/Toast';
+import { connectDawMcpBridge } from './services/mcpBridge';
 import { createMasteredZip } from './services/exportZip';
 import { authService, UserProfile } from './services/authService';
 import { billingService, isProUser } from './services/billingService';
@@ -436,7 +438,7 @@ export default function App() {
         const effectiveMode: ProcessingMode = shouldUseBulk ? 'bulk' : processingMode;
         if (shouldUseBulk) {
           setProcessingMode('bulk');
-          alert('Los archivos parecen canciones completas, no canales de una sola canción. Se abrió Modo Canciones para procesarlas por separado.');
+          showToast('Los archivos parecen canciones completas, no canales de una sola canción. Se abrió Modo Canciones para procesarlas por separado.', 'info');
         }
 
         // HARD RESET: If loading a new song or replacing in single-track mastering,
@@ -507,7 +509,7 @@ export default function App() {
         }
     } catch (err) {
       console.error(err);
-      alert("Error loading files.");
+      showToast('Error al cargar los archivos de audio.', 'error');
     } finally {
       setLoadingAudio(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -817,7 +819,7 @@ export default function App() {
           errorMessage: err?.message || 'Error durante masterización'
         }
       }));
-      alert(`Error mastering ${track.name}: ${err?.message || 'Error'}`);
+      showToast(`Error masterizando ${track.name}: ${err?.message || 'Error'}`, 'error');
     }
   };
 
@@ -838,7 +840,7 @@ export default function App() {
         bulkOutputDirectory = await showDirectoryPicker({ mode: 'readwrite' });
       } catch (err: any) {
         if (err?.name === 'AbortError') return;
-        alert(`No se pudo abrir la carpeta de destino: ${err?.message || 'Error'}`);
+        showToast(`No se pudo abrir la carpeta de destino: ${err?.message || 'Error'}`, 'error');
         return;
       }
     }
@@ -1061,7 +1063,7 @@ export default function App() {
       setIsExportSuccessOpen(true);
     } catch (err: any) {
       console.error("Download single track error:", err);
-      alert("Error al exportar la pista: " + (err?.message || 'Error'));
+      showToast('Error al exportar la pista: ' + (err?.message || 'Error'), 'error');
     }
   };
 
@@ -1118,7 +1120,7 @@ export default function App() {
       }
     } catch (err: any) {
       console.error("ZIP creation error:", err);
-      alert(`Error al generar archivo ZIP: ${err?.message || 'Revisa la consola'}`);
+      showToast(`Error al generar archivo ZIP: ${err?.message || 'Revisa la consola'}`, 'error');
     } finally {
       setIsExportingZip(false);
     }
@@ -1241,13 +1243,87 @@ export default function App() {
         }
       } catch (err: any) {
         console.error("Error en masterización inteligente:", err);
-        alert(`Error al ejecutar masterización: ${err?.message || 'Error inesperado'}`);
+        showToast(`Error al ejecutar masterización: ${err?.message || 'Error inesperado'}`, 'error');
       } finally {
         setIsSmartAdjusting(false);
         setSmartMasterPhase(null);
       }
     }, 50);
   };
+
+  const mcpStateRef = useRef({
+    tracks,
+    params,
+    fileStats,
+    masteringReport,
+    processingMode,
+    activePreset,
+    isBypassed,
+    activeTrackId
+  });
+  mcpStateRef.current = {
+    tracks,
+    params,
+    fileStats,
+    masteringReport,
+    processingMode,
+    activePreset,
+    isBypassed,
+    activeTrackId
+  };
+
+  useEffect(() => {
+    if (!currentUser || !isProUser(currentUser)) return;
+    return connectDawMcpBridge({
+      getStudioState: () => {
+        const st = mcpStateRef.current;
+        return {
+          processingMode: st.processingMode,
+          activePreset: st.activePreset,
+          isBypassed: st.isBypassed,
+          activeTrackId: st.activeTrackId,
+          tracks: st.tracks.map(tr => ({ id: tr.id, name: tr.name, muted: tr.muted, soloed: tr.soloed, volume: tr.volume })),
+          params: st.params
+        };
+      },
+      getAudioAnalysis: () => {
+        const st = mcpStateRef.current;
+        return {
+          liveStats: st.fileStats,
+          masteringReport: st.masteringReport
+            ? {
+                before: st.masteringReport.before,
+                after: st.masteringReport.after,
+                finalMeasuredLUFS: st.masteringReport.finalMeasuredLUFS,
+                statusNote: st.masteringReport.statusNote,
+                vocalDetection: st.masteringReport.vocalDetection,
+                loudnessExploration: st.masteringReport.loudnessExploration,
+                decisions: st.masteringReport.decisions
+              }
+            : null
+        };
+      },
+      applyChainParams: (patch) => {
+        setParams(prev => ({
+          ...prev,
+          ...patch,
+          eq: patch.eq ? { ...prev.eq, ...patch.eq } : prev.eq,
+          multiband: patch.multiband ? { ...prev.multiband, ...patch.multiband } : prev.multiband,
+          transient: patch.transient ? { ...prev.transient, ...patch.transient } : prev.transient,
+          distortion: patch.distortion ? { ...prev.distortion, ...patch.distortion } : prev.distortion,
+          limiter: patch.limiter ? { ...prev.limiter, ...patch.limiter } : prev.limiter
+        }));
+        setIsBypassed(false);
+        return { applied: true };
+      },
+      runMastering: async (mode) => {
+        const st = mcpStateRef.current;
+        if (st.tracks.length === 0) throw new Error('No hay pistas cargadas en el estudio.');
+        await handleSmartMaster(mode);
+        return { triggered: true, mode };
+      }
+    });
+  }, [currentUser?.id, currentUser?.plan, currentUser?.role, currentUser?.subscriptionStatus]);
 
   const handleAddReference = (ref: ReferenceTrack) => {
     setReferences(prev => [...prev, ref]);
@@ -1283,7 +1359,7 @@ export default function App() {
       setIsReportOpen(true);
     } catch (err: any) {
       console.error("Reference mastering failed:", err);
-      alert(`Error al ejecutar mastering por referencia: ${err?.message || 'Revisa la consola'}`);
+      showToast(`Error al ejecutar mastering por referencia: ${err?.message || 'Revisa la consola'}`, 'error');
     } finally {
       setIsReferenceProcessing(false);
     }
@@ -1392,7 +1468,7 @@ export default function App() {
       });
     } catch (err: any) {
       console.error("Selection edit error:", err);
-      alert(`No se pudo aplicar la edición: ${err?.message || 'Error desconocido'}`);
+      showToast(`No se pudo aplicar la edición: ${err?.message || 'Error desconocido'}`, 'error');
     } finally {
       setIsPreviewRendering(false);
     }
@@ -1456,7 +1532,7 @@ export default function App() {
       }
     } catch (err) {
       console.error("Format download error:", err);
-      alert("Error descargando formato.");
+      showToast('Error descargando formato.', 'error');
     }
   };
 
@@ -1498,7 +1574,7 @@ export default function App() {
           }
         } catch (err) {
           console.error("Export error:", err);
-          alert(err?.message || "Error exporting audio.");
+          showToast(err?.message || 'Error al exportar el audio.', 'error');
         } finally {
           setIsExporting(false);
         }
@@ -1511,6 +1587,7 @@ export default function App() {
   if (!currentUser) {
     return (
       <div className="h-full w-full overflow-y-auto bg-[#060a0f]">
+        <ToastContainer />
         <InfoBar announcement={siteConfig.announcement} />
         <AuthGate
           lang={lang}
@@ -1524,6 +1601,7 @@ export default function App() {
 
   return (
     <div className="h-full w-full overflow-hidden relative flex flex-col bg-[#060a0f] text-slate-100 selection:bg-lime-500/30">
+      <ToastContainer />
       <InfoBar announcement={siteConfig.announcement} />
       {subscriptionLifecycle === 'expires-today' && (currentUser.plan === 'pro_monthly' || currentUser.plan === 'pro_annual') && (
         <SubscriptionBanner

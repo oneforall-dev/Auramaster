@@ -17,15 +17,20 @@ body {
   background-color: var(--brand-bg);
   color: #f8fafc;
   overscroll-behavior: none;
-  font-family: 'DM Sans', 'Inter', sans-serif;
+  font-family: 'DM Sans', system-ui, sans-serif;
 }
 
 .font-mono {
   font-family: 'JetBrains Mono', monospace;
 }
 
-.font-sketch {
-  font-family: 'Patrick Hand', cursive;
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 .bg-noise {

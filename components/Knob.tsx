@@ -67,37 +67,33 @@ export const SliderControl: React.FC<SliderControlProps> = ({
     <div className={`flex flex-col space-y-2 group ${className}`}>
       {/* Label Row */}
       <div className="flex justify-between items-baseline">
-        <span className={`text-[10px] font-bold uppercase tracking-wider transition-colors ${isClear ? "text-slate-500" : "text-slate-500 group-hover:text-slate-300"}`}>{label}</span>
+        <span className="text-[11px] font-bold uppercase tracking-wider transition-colors text-slate-400 group-hover:text-slate-200">{label}</span>
         <div className="flex items-center gap-0.5">
             <input
                 ref={inputRef}
                 type="text"
+                aria-label={`${label} valor numérico`}
                 value={inputValue}
                 onChange={handleInputChange}
                 onBlur={handleBlur}
                 onKeyDown={handleKeyDown}
-                className={`w-[3.5rem] bg-transparent text-right text-xs font-mono font-bold focus:outline-none focus:text-white transition-colors ${isClear ? "text-slate-900 focus:text-slate-700" : styles.text}`}
+                className={`w-[3.5rem] bg-transparent text-right text-xs font-mono font-bold focus:outline-none focus:text-white transition-colors ${styles.text}`}
             />
-            <span className={`text-[9px] font-medium select-none ${isClear ? "text-slate-400" : "text-slate-600"}`}>{unit}</span>
+            <span className="text-[10px] font-medium select-none text-slate-400">{unit}</span>
         </div>
       </div>
 
       {/* Custom Slider Track */}
-      <div className="relative h-4 w-full flex items-center">
+      <div className="relative h-6 w-full flex items-center">
         {/* Background Track */}
-        {isClear ? (
-             <div className="absolute left-0 right-0 h-[2px] bg-slate-200 rounded-full overflow-hidden">
-                  <div className="h-full bg-slate-900" style={{ width: `${percentage}%` }} />
-             </div>
-        ) : (
-             <div className="absolute left-0 right-0 h-[2px] bg-slate-800 rounded-full overflow-hidden">
-                  <div className={`h-full ${styles.thumb} opacity-50`} style={{ width: `${percentage}%` }} />
-             </div>
-        )}
+        <div className="absolute left-0 right-0 h-[2px] bg-slate-800 rounded-full overflow-hidden">
+          <div className={`h-full ${styles.thumb} opacity-50`} style={{ width: `${percentage}%` }} />
+        </div>
 
         {/* Native Input (Invisible but interactive) */}
         <input
           type="range"
+          aria-label={label}
           min={min}
           max={max}
           step={step}
@@ -107,18 +103,10 @@ export const SliderControl: React.FC<SliderControlProps> = ({
         />
 
         {/* Custom Thumb (Visual only) */}
-        {isClear ? (
-            <div
-                className="absolute h-3 w-3 bg-white border border-slate-300 rounded-full shadow-sm transition-transform duration-75 ease-out pointer-events-none z-0"
-                style={{ left: `calc(${percentage}% - 6px)` }}
-            >
-            </div>
-        ) : (
-            <div
-                className={`absolute h-3 w-3 rounded-full border-[1.5px] border-black ${styles.thumb} ${styles.shadow} shadow-[0_0_12px_currentColor] transition-transform duration-75 ease-out pointer-events-none z-0`}
-                style={{ left: `calc(${percentage}% - 6px)` }}
-            />
-        )}
+        <div
+          className={`absolute h-3.5 w-3.5 rounded-full border-[1.5px] border-black ${styles.thumb} ${styles.shadow} shadow-[0_0_12px_currentColor] transition-transform duration-75 ease-out pointer-events-none z-0`}
+          style={{ left: `calc(${percentage}% - 7px)` }}
+        />
       </div>
     </div>
   );

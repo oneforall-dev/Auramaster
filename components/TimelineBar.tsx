@@ -98,23 +98,24 @@ export const TimelineBar: React.FC<TimelineBarProps> = React.memo(({
     return () => cancelAnimationFrame(rafId);
   }, [isPlaying, duration, currentTime, formatTime]);
 
-  // Convert mouse event to timeline time
-  const getTimeFromEvent = (e: React.MouseEvent | MouseEvent) => {
+  // Convert pointer event to timeline time
+  const getTimeFromClientX = (clientX: number) => {
     if (!trackRef.current || duration <= 0) return 0;
     const rect = trackRef.current.getBoundingClientRect();
-    const x = e.clientX - rect.left;
+    const x = clientX - rect.left;
     const fraction = Math.max(0, Math.min(1, x / rect.width));
     return fraction * duration;
   };
 
-  const handleMouseDown = (e: React.MouseEvent) => {
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (duration <= 0) return;
-    const time = getTimeFromEvent(e);
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const time = getTimeFromClientX(e.clientX);
     setIsScrubbing(true);
     onSeek(time);
   };
 
-  const handleMouseMove = (e: React.MouseEvent) => {
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!trackRef.current || duration <= 0) return;
     const rect = trackRef.current.getBoundingClientRect();
     const x = e.clientX - rect.left;
@@ -127,34 +128,37 @@ export const TimelineBar: React.FC<TimelineBarProps> = React.memo(({
     }
   };
 
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isScrubbing) {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+      setIsScrubbing(false);
+    }
+  };
+
   const handleMouseLeave = () => {
     setHoverTime(null);
     setHoverPos(null);
   };
 
-  useEffect(() => {
-    const handleGlobalMouseMove = (e: MouseEvent) => {
-      if (isScrubbing && duration > 0) {
-        const time = getTimeFromEvent(e);
-        onSeek(time);
-      }
-    };
-
-    const handleGlobalMouseUp = () => {
-      if (isScrubbing) {
-        setIsScrubbing(false);
-      }
-    };
-
-    if (isScrubbing) {
-      window.addEventListener('mousemove', handleGlobalMouseMove);
-      window.addEventListener('mouseup', handleGlobalMouseUp);
-      return () => {
-        window.removeEventListener('mousemove', handleGlobalMouseMove);
-        window.removeEventListener('mouseup', handleGlobalMouseUp);
-      };
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (duration <= 0) return;
+    const step = e.shiftKey ? 15 : 5;
+    if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      onSeek(Math.min(duration, currentTime + step));
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      onSeek(Math.max(0, currentTime - step));
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      onSeek(0);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      onSeek(duration);
     }
-  }, [isScrubbing, duration, onSeek]);
+  };
 
   return (
     <div className="shrink-0 rounded-xl p-2.5 flex flex-col gap-1.5 bg-slate-900/90 border border-slate-800/90 backdrop-blur-md shadow-lg select-none">
@@ -190,10 +194,19 @@ export const TimelineBar: React.FC<TimelineBarProps> = React.memo(({
       {/* Interactive Timeline Ruler Bar */}
       <div
         ref={trackRef}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
+        role="slider"
+        tabIndex={0}
+        aria-label={trackName ? `Línea de tiempo de ${trackName}` : 'Línea de tiempo de reproducción'}
+        aria-valuemin={0}
+        aria-valuemax={Math.round(duration)}
+        aria-valuenow={Math.round(currentTime)}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
         onMouseLeave={handleMouseLeave}
-        className="w-full h-8 relative cursor-pointer group flex flex-col justify-end"
+        onKeyDown={handleKeyDown}
+        className="w-full h-9 relative cursor-pointer touch-none group flex flex-col justify-end rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-lime-300"
       >
         {/* Background Track with Subtle Glow */}
         <div className="absolute inset-x-0 bottom-0 h-4 bg-slate-950/90 rounded-lg border border-slate-800/90 overflow-hidden shadow-inner">

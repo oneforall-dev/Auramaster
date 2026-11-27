@@ -1,8 +1,10 @@
-import React, { useState, useEffect } from 'react';
-import { X, Key, Cpu, CheckCircle2, AlertCircle, Eye, EyeOff, Sparkles, ShieldCheck, RefreshCw, Trash2, Lock, UserCheck } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { X, Key, Cpu, CheckCircle2, AlertCircle, Eye, EyeOff, Sparkles, ShieldCheck, RefreshCw, Trash2, Lock, UserCheck, Plug, Copy, Check, ExternalLink, Terminal } from 'lucide-react';
 import { AIProviderConfig, AIProvider } from '../types';
 import { DEFAULT_MODELS, getSecureVaultConfig, saveSecureVaultConfig, deleteSecureVaultConfig, testSecureVaultConnection, SecureVaultStatus } from '../services/aiService';
 import { authService, UserProfile } from '../services/authService';
+import { getMcpTokenInfo, McpTokenInfo, revokeMcpToken, rotateMcpToken } from '../services/mcpBridge';
+import { showToast } from './Toast';
 
 interface AISettingsModalProps {
   isOpen: boolean;
@@ -21,6 +23,31 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({ isOpen, onClos
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const [vaultStatus, setVaultStatus] = useState<SecureVaultStatus | null>(null);
   const [user, setUser] = useState<UserProfile | null>(null);
+  const [activeTab, setActiveTab] = useState<'mcp' | 'apikey'>('mcp');
+  const [mcpInfo, setMcpInfo] = useState<McpTokenInfo | null>(null);
+  const [mcpLoading, setMcpLoading] = useState(false);
+  const [mcpClientTab, setMcpClientTab] = useState<'oneclick' | 'antigravity' | 'codex' | 'claude' | 'cursor'>('oneclick');
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const focusTimer = window.setTimeout(() => closeButtonRef.current?.focus(), 0);
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = previousOverflow;
+      previousFocusRef.current?.focus();
+    };
+  }, [isOpen, onClose]);
 
   useEffect(() => {
     if (isOpen) {
@@ -38,6 +65,11 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({ isOpen, onClos
           setModel(DEFAULT_MODELS.gemini);
         }
       });
+
+      setMcpLoading(true);
+      getMcpTokenInfo()
+        .then(info => setMcpInfo(info))
+        .finally(() => setMcpLoading(false));
 
       setTestResult(null);
       setApiKey('');
@@ -80,7 +112,7 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({ isOpen, onClos
 
   const handleSave = async () => {
     if (!apiKey.trim() && (!vaultStatus || !vaultStatus.configured)) {
-      alert('Por favor ingresa una API Key válida.');
+      setTestResult({ success: false, message: 'Por favor ingresa una API Key válida.' });
       return;
     }
 
@@ -102,9 +134,10 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({ isOpen, onClos
         model: model || DEFAULT_MODELS[provider],
         baseUrl
       });
+      showToast('Configuración de IA guardada en el baúl seguro.', 'success');
       onClose();
     } catch (e: any) {
-      alert(e.message || 'Error al resguardar la clave en el baúl');
+      setTestResult({ success: false, message: e.message || 'Error al resguardar la clave en el baúl' });
     } finally {
       setSaving(false);
     }
@@ -121,11 +154,66 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({ isOpen, onClos
     }
   };
 
+  const copySnippet = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      showToast('Copiado al portapapeles.', 'success');
+      window.setTimeout(() => setCopiedId(prev => (prev === id ? null : prev)), 2000);
+    } catch {
+      showToast('No se pudo copiar automáticamente.', 'error');
+    }
+  };
+
+  const handleRotateMcp = async () => {
+    setMcpLoading(true);
+    try {
+      const updated = await rotateMcpToken();
+      setMcpInfo(updated);
+      showToast('Nuevo token MCP generado. El token anterior fue revocado.', 'success');
+    } catch (e: any) {
+      showToast(e?.message || 'Error rotando token MCP', 'error');
+    } finally {
+      setMcpLoading(false);
+    }
+  };
+
+  const handleRevokeMcp = async () => {
+    setMcpLoading(true);
+    try {
+      await revokeMcpToken();
+      setMcpInfo({ configured: false, maskedToken: null, bridgeConnected: mcpInfo?.bridgeConnected });
+      showToast('Token MCP revocado.', 'info');
+    } finally {
+      setMcpLoading(false);
+    }
+  };
+
   if (!isOpen) return null;
 
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://auramaster.melodia.top';
+  const mcpUrl = mcpInfo?.mcpUrl || `${origin}/mcp`;
+  const mcpToken = mcpInfo?.token || 'GENERA_TU_TOKEN_MCP';
+  const winInstallCmd = `irm "${origin}/api/agent/install.ps1?token=${mcpToken}" | iex`;
+  const unixInstallCmd = `curl -fsSL "${origin}/api/agent/install.sh?token=${mcpToken}" | bash`;
+  const claudeCmd = `claude mcp add --transport http --scope user auramaster ${mcpUrl} --header "Authorization: Bearer ${mcpToken}"`;
+  const antigravityJson = JSON.stringify({
+    mcpServers: {
+      auramaster: {
+        serverUrl: mcpUrl,
+        headers: { Authorization: `Bearer ${mcpToken}` }
+      }
+    }
+  }, null, 2);
+  const codexToml = `[mcp_servers.auramaster]\nurl = "${mcpUrl}"\nhttp_headers = { Authorization = "Bearer ${mcpToken}" }`;
+  const cursorConfigBase64 = typeof window !== 'undefined'
+    ? btoa(unescape(encodeURIComponent(JSON.stringify({ url: mcpUrl, headers: { Authorization: `Bearer ${mcpToken}` } }))))
+    : '';
+  const cursorDeeplink = `cursor://anysphere.cursor-deeplink/mcp/install?name=auramaster&config=${cursorConfigBase64}`;
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-200">
-      <div className="bg-slate-900 border border-slate-700/90 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl flex flex-col">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-200" onMouseDown={e => e.target === e.currentTarget && onClose()}>
+      <div className="bg-slate-900 border border-slate-700/90 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl flex flex-col" role="dialog" aria-modal="true" aria-labelledby="ai-settings-title">
 
         {/* Header */}
         <div className="flex items-center justify-between p-5 border-b border-slate-800 bg-slate-950/60">
@@ -134,9 +222,9 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({ isOpen, onClos
               <Lock size={20} />
             </div>
             <div>
-              <h2 className="text-base font-bold text-white flex items-center gap-2">
+              <h2 id="ai-settings-title" className="text-base font-bold text-white flex items-center gap-2">
                 Baúl Cifrado de IA (VPS)
-                <span className="text-[9px] font-extrabold uppercase px-2 py-0.5 bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 rounded-full">
+                <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 rounded-full">
                   AES-256-GCM
                 </span>
               </h2>
@@ -146,8 +234,10 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({ isOpen, onClos
             </div>
           </div>
           <button
+            ref={closeButtonRef}
             onClick={onClose}
-            className="p-1 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors"
+            aria-label="Cerrar configuración de IA"
+            className="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-lime-300"
           >
             <X size={18} />
           </button>
@@ -175,6 +265,225 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({ isOpen, onClos
           </div>
         </div>
 
+        {/* Mode Tabs: Universal MCP vs API Key */}
+        <div className="px-5 pt-4">
+          <div className="grid grid-cols-2 gap-1.5 rounded-2xl border border-slate-800 bg-slate-950 p-1">
+            <button
+              type="button"
+              onClick={() => setActiveTab('mcp')}
+              className={`flex items-center justify-center gap-2 rounded-xl py-2 text-xs font-bold transition-all ${
+                activeTab === 'mcp'
+                  ? 'bg-lime-500/20 text-lime-200 border border-lime-400/40 shadow-sm'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Plug size={14} />
+              <span>Conectar mi IA (MCP)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('apikey')}
+              className={`flex items-center justify-center gap-2 rounded-xl py-2 text-xs font-bold transition-all ${
+                activeTab === 'apikey'
+                  ? 'bg-lime-500/20 text-lime-200 border border-lime-400/40 shadow-sm'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Key size={14} />
+              <span>API Key Propia (VPS)</span>
+            </button>
+          </div>
+        </div>
+
+        {activeTab === 'mcp' ? (
+          <>
+            <div className="p-5 flex flex-col gap-4 overflow-y-auto max-h-[60vh]">
+              {/* Live Bridge & Token Status */}
+              <div className="rounded-2xl border border-slate-800 bg-slate-950/90 p-3.5 flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className={`w-2 h-2 rounded-full ${mcpInfo?.bridgeConnected ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                    <span className="text-xs font-bold text-slate-200">
+                      {mcpInfo?.bridgeConnected ? 'DAW conectado en vivo' : 'DAW listo para conectar'}
+                    </span>
+                  </div>
+                  <span className="text-[10px] font-mono text-slate-400 truncate max-w-[200px]">
+                    {mcpUrl}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2">
+                  <div className="min-w-0">
+                    <span className="block text-[10px] uppercase tracking-wider text-slate-400 font-bold">Token MCP Personal</span>
+                    <span className="block font-mono text-xs text-lime-300 truncate">
+                      {mcpLoading ? 'Cargando...' : (mcpInfo?.maskedToken || 'Sin token activo')}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {mcpInfo?.token && (
+                      <button
+                        type="button"
+                        onClick={() => copySnippet('token', mcpInfo.token!)}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 flex items-center gap-1"
+                      >
+                        {copiedId === 'token' ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
+                        <span>Copiar</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleRotateMcp}
+                      disabled={mcpLoading}
+                      className="px-2.5 py-1.5 rounded-lg border border-lime-500/30 bg-lime-500/10 hover:bg-lime-500/20 text-xs font-bold text-lime-200 flex items-center gap-1 disabled:opacity-50"
+                      title="Generar nuevo token y revocar el anterior"
+                    >
+                      <RefreshCw size={12} className={mcpLoading ? 'animate-spin' : ''} />
+                      <span>Rotar</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Client Selector */}
+              <div>
+                <span className="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-2">
+                  Instalación en 1 clic por cliente
+                </span>
+                <div className="flex flex-wrap gap-1.5 mb-3">
+                  {([
+                    { id: 'oneclick', label: '1-Clic Universal' },
+                    { id: 'cursor', label: 'Cursor' },
+                    { id: 'claude', label: 'Claude Code' },
+                    { id: 'antigravity', label: 'Antigravity' },
+                    { id: 'codex', label: 'Codex CLI' }
+                  ] as const).map(tab => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setMcpClientTab(tab.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all ${
+                        mcpClientTab === tab.id
+                          ? 'bg-lime-500/20 border-lime-400 text-lime-200'
+                          : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+
+                {mcpClientTab === 'oneclick' && (
+                  <div className="space-y-3">
+                    <div className="rounded-xl border border-slate-800 bg-slate-950 p-3 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
+                          <Terminal size={13} className="text-lime-400" /> Windows (PowerShell)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => copySnippet('win', winInstallCmd)}
+                          className="text-xs font-bold text-lime-300 hover:text-lime-200 flex items-center gap-1"
+                        >
+                          {copiedId === 'win' ? <Check size={12} /> : <Copy size={12} />} Copiar
+                        </button>
+                      </div>
+                      <pre className="text-[11px] font-mono text-slate-300 bg-black/50 rounded-lg p-2.5 overflow-x-auto">{winInstallCmd}</pre>
+                    </div>
+
+                    <div className="rounded-xl border border-slate-800 bg-slate-950 p-3 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
+                          <Terminal size={13} className="text-cyan-400" /> macOS / Linux
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => copySnippet('unix', unixInstallCmd)}
+                          className="text-xs font-bold text-lime-300 hover:text-lime-200 flex items-center gap-1"
+                        >
+                          {copiedId === 'unix' ? <Check size={12} /> : <Copy size={12} />} Copiar
+                        </button>
+                      </div>
+                      <pre className="text-[11px] font-mono text-slate-300 bg-black/50 rounded-lg p-2.5 overflow-x-auto">{unixInstallCmd}</pre>
+                    </div>
+                  </div>
+                )}
+
+                {mcpClientTab === 'cursor' && (
+                  <div className="rounded-xl border border-slate-800 bg-slate-950 p-4 space-y-3">
+                    <p className="text-xs text-slate-300">Haz clic para abrir Cursor e instalar AuraMaster MCP automáticamente:</p>
+                    <a
+                      href={cursorDeeplink}
+                      className="inline-flex items-center gap-2 rounded-xl bg-lime-400 px-4 py-2.5 text-xs font-black text-slate-950 hover:bg-lime-300 transition-colors"
+                    >
+                      <ExternalLink size={14} /> Instalar en Cursor (1 clic)
+                    </a>
+                  </div>
+                )}
+
+                {mcpClientTab === 'claude' && (
+                  <div className="rounded-xl border border-slate-800 bg-slate-950 p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-slate-200">Comando Claude Code</span>
+                      <button type="button" onClick={() => copySnippet('claude', claudeCmd)} className="text-xs font-bold text-lime-300 flex items-center gap-1">
+                        {copiedId === 'claude' ? <Check size={12} /> : <Copy size={12} />} Copiar
+                      </button>
+                    </div>
+                    <pre className="text-[11px] font-mono text-slate-300 bg-black/50 rounded-lg p-2.5 overflow-x-auto">{claudeCmd}</pre>
+                  </div>
+                )}
+
+                {mcpClientTab === 'antigravity' && (
+                  <div className="rounded-xl border border-slate-800 bg-slate-950 p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-slate-200">mcp_config.json (Antigravity)</span>
+                      <button type="button" onClick={() => copySnippet('agy', antigravityJson)} className="text-xs font-bold text-lime-300 flex items-center gap-1">
+                        {copiedId === 'agy' ? <Check size={12} /> : <Copy size={12} />} Copiar
+                      </button>
+                    </div>
+                    <pre className="text-[11px] font-mono text-slate-300 bg-black/50 rounded-lg p-2.5 overflow-x-auto">{antigravityJson}</pre>
+                  </div>
+                )}
+
+                {mcpClientTab === 'codex' && (
+                  <div className="rounded-xl border border-slate-800 bg-slate-950 p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-slate-200">~/.codex/config.toml (Codex CLI)</span>
+                      <button type="button" onClick={() => copySnippet('codex', codexToml)} className="text-xs font-bold text-lime-300 flex items-center gap-1">
+                        {copiedId === 'codex' ? <Check size={12} /> : <Copy size={12} />} Copiar
+                      </button>
+                    </div>
+                    <pre className="text-[11px] font-mono text-slate-300 bg-black/50 rounded-lg p-2.5 overflow-x-auto">{codexToml}</pre>
+                  </div>
+                )}
+              </div>
+
+              <p className="text-[11px] text-slate-400 leading-relaxed">
+                Tu modelo IA podrá inspeccionar análisis LUFS/True Peak, leer el reporte Pass A/B, ajustar EQ/dinámica en vivo y ejecutar Masterización Inteligente directamente usando tu propia suscripción sin API Keys adicionales.
+              </p>
+            </div>
+
+            <div className="p-5 border-t border-slate-800 bg-slate-950/60 flex items-center justify-between gap-3">
+              {mcpInfo?.configured ? (
+                <button
+                  type="button"
+                  onClick={handleRevokeMcp}
+                  className="px-3.5 py-2 rounded-xl text-rose-400 hover:bg-rose-500/10 border border-transparent text-xs font-bold flex items-center gap-1.5"
+                >
+                  <Trash2 size={14} />
+                  <span>Revocar Token</span>
+                </button>
+              ) : <div />}
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-5 py-2 rounded-xl bg-lime-500 hover:bg-lime-400 text-slate-950 text-xs font-bold"
+              >
+                Listo
+              </button>
+            </div>
+          </>
+        ) : (
+        <>
         {/* Body Form */}
         <div className="p-5 flex flex-col gap-4 overflow-y-auto max-h-[60vh]">
 
@@ -299,6 +608,8 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({ isOpen, onClos
             </button>
           </div>
         </div>
+        </>
+        )}
 
       </div>
     </div>

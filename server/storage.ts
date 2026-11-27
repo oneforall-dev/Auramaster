@@ -1,5 +1,7 @@
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
+import { encryptApiKey, decryptApiKey } from './crypto';
 import { CommercialConfig, defaultCommercialConfig, normalizeCommercialConfig } from './commercialConfig';
 import { calculateRenewalExpiry, fallbackPlanAfterExpiry } from '../shared/subscriptionLifecycle';
 export type { AnnouncementConfig, CommercialConfig, CommercialPlanConfig } from './commercialConfig';
@@ -64,6 +66,17 @@ export interface UsageTransaction {
   createdAt: number;
 }
 
+export interface McpTokenRecord {
+  userId: string;
+  tokenHash: string;
+  encryptedToken: string;
+  iv: string;
+  authTag: string;
+  maskedToken: string;
+  createdAt: number;
+  lastUsedAt?: number;
+}
+
 const DATA_DIR = path.resolve(process.cwd(), '.data');
 const VAULT_FILE = path.join(DATA_DIR, 'user_vault.enc.json');
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
@@ -71,6 +84,7 @@ const CSV_FILE = path.join(DATA_DIR, 'users_registry.csv');
 const PAYMENTS_FILE = path.join(DATA_DIR, 'payment_transactions.json');
 const USAGE_FILE = path.join(DATA_DIR, 'usage_transactions.json');
 const COMMERCIAL_CONFIG_FILE = path.join(DATA_DIR, 'commercial_config.json');
+const MCP_TOKENS_FILE = path.join(DATA_DIR, 'mcp_tokens.json');
 
 function ensureDataDir() {
   if (!fs.existsSync(DATA_DIR)) {
@@ -83,6 +97,7 @@ let vaultCache: Record<string, StoredUserCredential> = {};
 let usersCache: Record<string, UserProfile> = {};
 let paymentsCache: Record<string, PaymentTransaction> = {};
 let usageCache: Record<string, UsageTransaction> = {};
+let mcpTokensCache: Record<string, McpTokenRecord> = {};
 let commercialConfigCache: CommercialConfig = defaultCommercialConfig();
 
 function loadVault() {
@@ -204,6 +219,7 @@ loadVault();
 loadUsers();
 paymentsCache = loadJsonRecord<PaymentTransaction>(PAYMENTS_FILE);
 usageCache = loadJsonRecord<UsageTransaction>(USAGE_FILE);
+mcpTokensCache = loadJsonRecord<McpTokenRecord>(MCP_TOKENS_FILE);
 try {
   if (fs.existsSync(COMMERCIAL_CONFIG_FILE)) {
     commercialConfigCache = normalizeCommercialConfig(JSON.parse(fs.readFileSync(COMMERCIAL_CONFIG_FILE, 'utf8')));
@@ -293,6 +309,72 @@ export const storage = {
   isAdminUser(userId: string): boolean {
     const role = this.getUser(userId)?.role;
     return role === 'admin' || role === 'owner';
+  },
+
+  isAgentAuthorized(userId: string): boolean {
+    return this.isProUser(userId) || this.isAdminUser(userId);
+  },
+
+  issueMcpToken(userId: string): { token: string; maskedToken: string; createdAt: number } {
+    const rawToken = `am_mcp_${crypto.randomBytes(16).toString('hex')}`;
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+    const encrypted = encryptApiKey(rawToken, userId);
+    const maskedToken = `${rawToken.slice(0, 11)}••••••••••••${rawToken.slice(-4)}`;
+    const now = Date.now();
+    mcpTokensCache[userId] = {
+      userId,
+      tokenHash,
+      encryptedToken: encrypted.encryptedKey,
+      iv: encrypted.iv,
+      authTag: encrypted.authTag,
+      maskedToken,
+      createdAt: now
+    };
+    saveJsonRecord(MCP_TOKENS_FILE, mcpTokensCache);
+    return { token: rawToken, maskedToken, createdAt: now };
+  },
+
+  getMcpTokenInfo(userId: string): { configured: boolean; maskedToken: string | null; token?: string; createdAt?: number; lastUsedAt?: number } {
+    const record = mcpTokensCache[userId];
+    if (!record) return { configured: false, maskedToken: null };
+    let plainToken: string | undefined;
+    try {
+      plainToken = decryptApiKey(record.encryptedToken, record.iv, record.authTag, userId);
+    } catch {
+      plainToken = undefined;
+    }
+    return {
+      configured: true,
+      maskedToken: record.maskedToken,
+      token: plainToken,
+      createdAt: record.createdAt,
+      lastUsedAt: record.lastUsedAt
+    };
+  },
+
+  findUserByMcpToken(rawToken: string): UserProfile | null {
+    const trimmed = String(rawToken || '').trim();
+    if (!trimmed.startsWith('am_mcp_')) return null;
+    const hash = crypto.createHash('sha256').update(trimmed).digest('hex');
+    const hashBuf = Buffer.from(hash, 'hex');
+    for (const record of Object.values(mcpTokensCache)) {
+      const recBuf = Buffer.from(record.tokenHash, 'hex');
+      if (recBuf.length === hashBuf.length && crypto.timingSafeEqual(recBuf, hashBuf)) {
+        record.lastUsedAt = Date.now();
+        saveJsonRecord(MCP_TOKENS_FILE, mcpTokensCache);
+        return this.getUser(record.userId);
+      }
+    }
+    return null;
+  },
+
+  revokeMcpToken(userId: string): boolean {
+    if (mcpTokensCache[userId]) {
+      delete mcpTokensCache[userId];
+      saveJsonRecord(MCP_TOKENS_FILE, mcpTokensCache);
+      return true;
+    }
+    return false;
   },
 
   getCommercialConfig(): CommercialConfig {

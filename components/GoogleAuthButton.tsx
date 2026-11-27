@@ -72,8 +72,8 @@ export const GoogleAuthButton: React.FC<GoogleAuthButtonProps> = ({ onOpenAISett
     };
     window.addEventListener('storage', handleStorageChange);
     const handleMessage = (e: MessageEvent) => {
-      if (e.origin === window.location.origin && e.data?.type === 'AURAMASTER_AUTH_SUCCESS' && e.data?.user && e.data?.sessionToken) {
-        const loggedUser = authService.completeOAuthSession(e.data.sessionToken, e.data.user);
+      if (e.origin === window.location.origin && e.data?.type === 'AURAMASTER_AUTH_SUCCESS' && e.data?.user) {
+        const loggedUser = authService.completeOAuthSession(e.data.sessionToken || null, e.data.user);
         setUser(loggedUser);
         setIsLoginModalOpen(false);
       }

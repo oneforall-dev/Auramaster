@@ -23,14 +23,11 @@ export interface CommercialConfig {
 }
 
 const request = async (method: 'GET' | 'PUT', config?: CommercialConfig): Promise<CommercialConfig> => {
-  const token = authService.getToken();
-  if (!token) throw new Error('Debes iniciar sesión.');
+  if (!authService.isAuthenticated()) throw new Error('Debes iniciar sesión.');
   const res = await fetch('/api/admin/commercial-config', {
     method,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      ...(config ? { 'Content-Type': 'application/json' } : {})
-    },
+    credentials: 'include',
+    headers: config ? { 'Content-Type': 'application/json' } : undefined,
     body: config ? JSON.stringify(config) : undefined
   });
   const data = await res.json().catch(() => ({}));
